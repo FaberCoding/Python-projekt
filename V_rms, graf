@@ -1,0 +1,36 @@
+#test
+#MaxwellBoltzmann:
+
+k_B=1.380649*10**(-23) #Boltzmanns konstant, [J/K]
+c_p = 5/2*R
+
+# rms i teori vs rms i simulering
+
+T = np.linspace(np.array(temperatur)[0], np.array(temperatur)[-1], 300)
+rms_teori= np.sqrt((2*k_B*T)/masse) # i 2D
+
+plt.figure()
+plt.plot(T, rms_teori,".", label="teori")
+plt.plot(T_simulering, rms,"-", label="simulering")
+plt.xlabel("T (K)"); plt.ylabel("$v_{rms}$ (m/s)")
+plt.legend()
+plt.show()
+
+#MaxwellBoltzmann fordeling teori vs simulering
+def maxwellBoltzmann_teori(rms_teori, T): 
+    return masse/(k_B*T)*rms_teori*np.exp(-(masse*rms_teori**2)/(2*k_B*T))
+
+def maxwellBoltzmann_simulering(rms, T): 
+     return masse/(k_B*T)*rms*np.exp(-(masse*rms**2)/(2*k_B*T))
+
+maxwellBoltzmann_simulering_arr = np.array(maxwellBoltzmann_simulering)
+maxwellBoltzmann_teori_arr = np.array(maxwellBoltzmann_teori)
+print(maxwellBoltzmann_simulering_arr)
+print(maxwellBoltzmann_teori_arr)
+
+plt.figure()
+plt.plot(rms_teori, maxwellBoltzmann_teori, ".", label="teori")
+plt.plot(rms, maxwellBoltzmann_simulering,"-", label="simulering")
+plt.xlabel("$v_{rms}$ (m/s)"); plt.ylabel("f($v_{rms}$)")
+plt.legend()
+plt.show()
