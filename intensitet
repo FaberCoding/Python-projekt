@@ -1,0 +1,24 @@
+#test intensitet
+intensitet_arr = np.logspace(9, 13, 100)    # 10^9 til 10^13 # smid op under intensitet øverst i dokument over alle klasserne
+v_rmsslut = []
+
+for I in intensitet_arr:
+    #Ny gas, men samme startbetinelse for gassen til hver intensitet
+    celle = GasCell(N, start_velocities.copy(), start_positions.copy())
+
+    for i in range(length_of_animation):
+        celle.simulate(intensitet=I)
+
+    v_rmsslut.append(celle.getVelocities())
+
+# Plot: v_rmsslut som funktion af intensitet
+fig, ax = plt.subplots(figsize=(8, 5))
+
+ax.set_xlabel("Intensitet")
+ax.set_ylabel("$v_{rms,slut}$ (m/s)")
+ax.set_title("Slut-$v_{rms}$ som funktion af intensitet")
+
+ax.semilogx(intensitet_arr, v_rmsslut, "o-", label="simulering")
+ax.legend()
+fig.tight_layout(pad=4)
+plt.show()
