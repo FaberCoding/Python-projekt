@@ -1,0 +1,316 @@
+import numpy as np
+import matplotlib.pyplot as plt
+import matplotlib.animation as anim
+from scipy.optimize import curve_fit
+import scipy
+# Simuleret Laserkøling i 2D
+
+# Globale værdier
+w_A = 2*np.pi*755e12  # Vinkelfrekvens for absorbtion, [THz]
+Gamma = 400e6  # Båndbredden af laserne, [Hz]
+# Detuning/forskel mellem laseren og atomets frekvens, [Hz]
+delta = np.linspace(-10*Gamma, 0, 50)
+w_L = w_A + delta  # Vinkelfrekvensen for laseren (justerbar: delta), [THz]
+
+c = 3.0*10**8  # m/s
+lambd = (2*np.pi*c)/w_L  # Bølgelængde, ca. = 400 nm (der ikke skal bruges)
+# Bølgetallet, k=2*pi/lambd (anvend i foton momentum og Lorentzfordeling), [1/nm]
+k = w_L/c
+h_bar = (6.62607015*10**-34)/(2*np.pi)  # Planks konstant/2pi, [J*s]
+
+p = 100*h_bar*k  # Foton-momentum, [(kg*m)/s]
+masse = 6.64e-26  # kg
+molar_masse = 0.03996  # kg/mol
+
+R = 8.314  # Gaskonstanten, [J/mol K]
+k_B = 1.380649*10**(-23)  # Boltzmanns konstant, [J/K]
+
+
+# Opgavens grad af tilfældighed for molekylernes start betingelserne
+rng = np.random.default_rng()
+
+
+d = 10  # Dimension af kasse, [m]
+
+# Start betingelser for gassen
+N = 100  # Antal atomer
+dt = 0.001  # [s]
+
+intensitet = 1e12
+# Gennemsnitlig tid før et exiteret atomet henfalder tilbage til grundtilstanden
+lifetime = 5*dt
+
+
+class GasCell:
+    """
+    En klasse der modellerer atomerne i en gascelle
+    """
+
+    def __init__(self, N, start_velocities, start_positions):
+        """
+        Initialiserer gassens startbetingelser
+        """
+        self.N = N
+        self.velocities = start_velocities
+        self.positions = start_positions
+        self.accelerations = np.zeros((2, N))
+        # self.halveringstid = 5*0.001
+        self.tid_siden_laser = np.zeros((N))
+        self.color = ["blue"]*N
+        self.er_exciteret = np.zeros(N, dtype=int)
+
+    def updatePositions(self, dt):
+        """
+        Opdaterer atomernes position og vender dem når de rammer kanten, (samme fart, men modsat fortegn på vinkel)
+
+        Args:
+            self: Henter atomets informationer
+            dt: Tidsskridtet
+
+        Updates:
+            self.positions: Atomernes positioner
+            self.velocities: Atomernes hastigheder
+        """
+
+        self.positions = 0.5*self.accelerations*dt**2+self.velocities*dt+self.positions
+
+        rammer_xvæg = np.where((self.positions[0] >= d) | (
+            self.positions[0] <= -d), -1, 1)
+        rammer_yvæg = np.where((self.positions[1] >= d) | (
+            self.positions[1] <= -d), -1, 1)
+
+        self.velocities[0] *= rammer_xvæg
+        self.velocities[1] *= rammer_yvæg
+
+    def photonEmission(self, dt, lifetime):
+        """
+        Metode der lader atomet henfalde
+
+        Args:
+            self: Henter atomets informationer
+            dt: Tidsskridtet
+
+        Updates:
+            self.er_exciteret: Boolean liste over de exciterede atomer
+
+        Returns:
+            self.color: Liste over atomernes farve
+        """
+        P = rng.uniform(0, 1, size=N)  # Tilfældig energifordeling for atomerne
+
+        n = lifetime/dt  # Henfald for atomer per tid
+
+        Q = (0.5)**(1/n)  # Sandsynligheden for at et atom ikke henfalder
+
+        kan_henfalde = np.ones((N)) * P > Q
+
+        henfalder = kan_henfalde * self.er_exciteret
+
+        # Foton emission i tilfældig retning, hvis P>Q (atom for "spark" i tilfældig retning)
+        vinkel = rng.uniform(0, 2*np.pi, N)
+        self.velocities += ((h_bar*w_A)/(c*masse)) * \
+            np.array([-np.sin(vinkel), np.cos(vinkel)])*henfalder
+        self.er_exciteret = self.er_exciteret & (1-henfalder)
+        self.color = np.where(self.er_exciteret, "red", "blue")
+        return self.color
+
+    def photonInteraction(self, dt, Gamma, w_A, w_L, k, intensitet, p):
+        """
+        Metode der sørger for at partiklerne bliver ramt af laserne og bliver bremset hvis de bliver ramt.
+
+        Args:
+            self: Refererer tilbage til klassen, henter atomets egenskaber
+            dt: Tidsskridt
+            Gamma: Båndbredden af laserne
+            w_A: Atomets naturlige frekvens
+            w_L: Laserens midterfrekvens
+            k: Laserens bølgetal
+            intensitet: Laserens intensitet
+
+        Updates:
+            Opdaterer atomernes tilstand (Ikke exciteret / exciteret) og returnerer self.color (atomernes farve) 
+
+        Returns:
+            self.color: Liste over atomernes farve
+
+        """
+        # Lorentz-fordelingen: Sandsynlighed for at laseren exitere atomet, når frekvensen er forskudt delta fra atomets
+        def lorentz(w_A, w_L, Gamma, k, v):
+            return 1/np.pi * (Gamma/2)/((w_L-(w_A+k*v))**2+(Gamma/2)**2)
+
+        # De fire lasere. Hhv. positiv x og y retning og negativ x og y retning
+        Ppseudo_x_plus = intensitet * \
+            lorentz(w_A, w_L, Gamma, k, v=self.velocities[0]) * dt
+
+        Ppseudo_y_plus = intensitet * \
+            lorentz(w_A, w_L, Gamma, k, v=self.velocities[1]) * dt
+
+        Ppseudo_x_minus = intensitet * \
+            lorentz(w_A, w_L, Gamma, k, v=-self.velocities[0]) * dt
+
+        Ppseudo_y_minus = intensitet * \
+            lorentz(w_A, w_L, Gamma, k, v=-self.velocities[1]) * dt
+
+        P = rng.uniform(0, 1, N)
+
+        # Arrays med 0'er og 1'er, som beskriver excitation af atom (1: Exiteret, 0: Ikke exiteret)
+        exciteres_xplus = P < Ppseudo_x_plus * (1 - self.er_exciteret)
+        exciteres_xminus = P < Ppseudo_x_minus * (1 - self.er_exciteret)
+        exciteres_yplus = P < Ppseudo_y_plus * (1 - self.er_exciteret)
+        exciteres_yminus = P < Ppseudo_y_minus * (1 - self.er_exciteret)
+
+        # Hastighed efter et atom rammes af en laser
+        self.velocities[0] += (p / masse) * exciteres_xplus
+        self.velocities[0] -= (p / masse) * exciteres_xminus
+        self.velocities[1] += (p / masse) * exciteres_yplus
+        self.velocities[1] -= (p / masse) * exciteres_yminus
+
+        # Farver gassens exciterede atomer røde
+        self.er_exciteret |= exciteres_xplus | exciteres_xminus | exciteres_yplus | exciteres_yminus
+        self.color = np.where(self.er_exciteret, "red", "blue")
+        return self.color
+
+    def simulate(self, w_L, k, p, lifetime=lifetime, dt=dt, Gamma=Gamma, w_A=w_A, intensitet=intensitet):
+        """
+        Denne funktion kører selve simuleringen.
+
+        Args:
+            self: Henter atomets egenskaber
+            dt: Tidskridtet
+            lifetime: Excitationens livstid
+
+        Returns:
+            Opdaterer og kører alle metoder.
+
+        """
+
+        self.photonEmission(dt=dt, lifetime=lifetime)
+        self.photonInteraction(dt=dt, Gamma=Gamma, w_A=w_A,
+                               w_L=w_L, k=k, intensitet=intensitet, p=p)
+        self.updatePositions(dt=dt)
+
+    def getPositions(self):
+        """
+        Returnerer atomernes positioner
+
+        Args:
+            self: Henter atomets egenskaber
+
+        Returns:
+            Returnerer self.positions som er placeringen af hver atom.
+
+        """
+        return self.positions
+
+    def getVelocities(self):
+        """
+        Udregner og returnerer atomernes v_rms
+
+        Args:
+            self: Henter atomets egenskaber
+
+        Returns:
+            v_rms: Root mean square hastigheden af gassen
+        """
+        v_rms = np.sqrt(
+            (1/N)*(sum(self.velocities[0]**2)+sum(self.velocities[1]**2)))
+        return v_rms
+
+    def getStates(self):
+        """
+            Returner en liste over atomernes excitationstilstand
+
+            Args:
+                self: Henter atomets egenskaber
+
+            Returns:
+                self.er_exciteret: En boolean liste over atomernes excitationstilstand.
+                1 svarer til exciteret, 0 til uexciteret
+            """
+        return self.er_exciteret
+
+    def getTemperature(self):
+        """
+            Udregner gassens temperatur og returnerer den
+
+            Args:
+                self: Henter atomets egenskaber
+
+            Returns:
+                temperatur: Gassens temperatur regnet ud fra v_rms i Kelvin
+            """
+        temperatur = (molar_masse*(self.getVelocities())**2)/(2*R)
+        return temperatur
+
+
+# Animationens værdier
+length_of_animation = 3000
+
+fig, ax = plt.subplots()
+
+# Arrays til at opdatere animationen
+
+v_sluts = []
+
+
+T_start = 40  # Kelvin
+
+# Normalfordeling der minder om Maxwell-Boltzmann
+sigma = np.sqrt(k_B * T_start / masse)
+start_velocities = rng.normal(0, sigma, size=(2, N))
+
+
+# Gemmer startfarterne
+
+v_start = np.linalg.norm(start_velocities, axis=0)
+
+for detune, ks, ps in zip(w_L, k, p):
+    # Position uniform fordelt indenfor kassen i både x og y
+    start_positions = np.array(
+        [rng.uniform(-d, d, size=N), rng.uniform(-d, d, size=N)])
+    # Array med tilfældige værdier for hastighed, tager middelværdi og spredning for fart og retning i x og y
+
+    tid = np.arange(0, length_of_animation, 1)*dt
+    positioner = []
+    farver = []
+    rms = []
+    temperatur = []
+
+    celle = GasCell(start_velocities=start_velocities.copy(),
+                    start_positions=start_positions,
+                    N=N)
+
+    for i in range(length_of_animation):
+        celle.simulate(w_L=detune, k=ks, p=ps)
+        rms.append(celle.getVelocities().copy())
+        temperatur.append(celle.getTemperature().copy())
+
+    def rayleigh(v, T):
+        return (masse / (k_B * T)) * v * np.exp(-(masse * v**2) / (2 * k_B * T))
+
+    # Slutfastighed
+    v_rmsslut = celle.getVelocities()
+    v_sluts.append(v_rmsslut)
+
+
+ax.plot(delta/Gamma, v_sluts, "o")
+
+
+def detuning_parabel(x, a, b, c):
+    return a*x**2+b*x+c
+
+start_gæt = [1e-9, -1, 130]
+nlfit, nlpcov = curve_fit(detuning_parabel, delta, v_sluts)
+
+a_fit, b_fit, c_fit = nlfit
+
+xer = np.linspace(delta[0], delta[-1], 1000)
+
+
+#ax.plot(xer/Gamma, detuning_parabel(xer, a_fit, b_fit, c_fit))
+
+ax.set_title("Test af detuning-værdier")
+ax.set_xlabel("Detuning i enheder af $\Gamma$")
+ax.set_ylabel("$v_{rms}$ (m/s)")
+
+plt.show()
